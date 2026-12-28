@@ -11,11 +11,20 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '24'
+
       - name: Install dependencies
         run: npm install
+
       - name: Check style and fix errors
         run: npm run eslint -- --fix
+
+      - name: Run tests
+        run: npm test
+        
+      - name: Build application
+        run: npm run build 
