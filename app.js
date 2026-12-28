@@ -10,8 +10,7 @@ app.get('/version', (req, res) => {
 })
 
 app.get('/health', (req, res) => {
-  // res.send('ok')
-  res.status(503).send('unhealthy')
+  res.send('ok')
 })
 
 const start = async () => {
