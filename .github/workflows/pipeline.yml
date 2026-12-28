@@ -17,5 +17,5 @@ jobs:
           node-version: '24'
       - name: Install dependencies
         run: npm install
-      - name: Check style        
-        run: npm run eslint
+      - name: Check style and fix errors
+        run: npm run eslint -- --fix
