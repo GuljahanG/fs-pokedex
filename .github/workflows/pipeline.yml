@@ -30,6 +30,10 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # - name: Simulate build failure
+      #   if: github.event_name == 'pull_request'
+      #   run: exit 1
+
       - name: Build application
         run: npm run build
 
@@ -53,38 +57,83 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
       # Notifications
-      - name: Notify Discord on failure
-        if: failure()                            # Also run if a step fails before deployment
-        continue-on-error: true                  # Keep the original CI result if delivery fails
-        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+      - name: Prepare Discord details
+        id: details
+        if: failure() || steps.deploy.outcome == 'success'
+        continue-on-error: true                  # Keep notifications independent of the build result
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
-          webhook: ${{ secrets.DISCORD_WEBHOOK }}
-          nofail: false                          # Show delivery errors in the logs
-          nodetail: true
-          status: failure
-          title: "${{ steps.deploy.outcome == 'failure' && '❌ Deployment failed' || '❌ Build failed' }}"
-          color: '0xD73A49'
-          description: |
-            **Repository** ${{ github.repository }}
-            **Branch** `${{ github.head_ref || github.ref_name }}`
-            **Commit** [`${{ github.event.pull_request.head.sha || github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.pull_request.head.sha || github.sha }})
-            **Job** `${{ github.job }}`
-            [View workflow run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          script: |
+            const pr = context.payload.pull_request
+            let commit = context.payload.head_commit
 
-      - name: Notify Discord after deployment
-        if: success() && steps.deploy.outcome == 'success'  # Notify only after a successful deployment
-        continue-on-error: true                  # Allow tagging even if Discord delivery fails
-        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+            // A PR run checks a temporary merge. Look up the contributor's actual commit.
+            if (pr) {
+              try {
+                const { data } = await github.rest.repos.getCommit({
+                  ...context.repo,
+                  ref: pr.head.sha
+                })
+                commit = data.commit
+              } catch {
+                core.warning('Commit details unavailable. The alert will still include the SHA and links.')
+              }
+            }
+
+            // Keep each field on one line and escape Discord formatting in user input.
+            function field(value) {
+              const line = String(value || '').split(/[\r\n]/, 1)[0].trim() || 'Unavailable'
+              const short = line.length > 350 ? line.slice(0, 347) + '...' : line
+              return short.replace(/[\\`*_~|<>\[\]]/g, '\\$&').replace(/@/g, '@\u200b')
+            }
+
+            core.setOutput('branch', field(pr?.head.ref || process.env.GITHUB_REF_NAME))
+            core.setOutput('message', field(commit?.message))
+            core.setOutput('author', field(commit?.author?.name || commit?.author?.username))
+
+      - name: Notify Discord on failure
+        if: failure()  # Also report errors before deployment
+        continue-on-error: true 
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443 # v1.17.1
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK }}
           nofail: false
           nodetail: true
-          status: success
-          title: "✅ Deployment successful"
-          color: '0x238636'
+          notimestamp: true
+          status: failure
+          content: "❌ **Build Failed!** The pipeline encountered an error"
+          title: "Failure Details"
+          color: '0xE74C3C'
           description: |
-            **${{ github.repository }}** was deployed to Fly.io.
-            [View workflow run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            **Repository:** ${{ github.repository }}
+            **Branch:** ${{ steps.details.outputs.branch || github.head_ref || github.ref_name }}
+            **Commit:** ${{ github.event.pull_request.head.sha || github.sha }}
+            **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
+            **Author:** ${{ steps.details.outputs.author || 'Unavailable' }}
+            **Workflow:** ${{ github.workflow }}
+            **Job:** ${{ github.job }}
+
+            [View Commit](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.pull_request.head.sha || github.sha }})
+            [View Workflow Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+      - name: Notify Discord after deployment
+        if: success() && steps.deploy.outcome == 'success' # Skip successful PRs and skipped deployments
+        continue-on-error: true
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443 # v1.17.1
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          nofail: false
+          nodetail: true
+          notimestamp: true
+          status: success
+          content: "✅ **Deployment Successful!** A new version deployed to production"
+          title: "Deployment Details"
+          url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          color: '0x2ECC71'
+          description: |
+            **Commit:** ${{ github.sha }}
+            **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
+            **Author:** ${{ steps.details.outputs.author || 'Unavailable' }}
           
   tag_release:
     needs: [simple_deployment_pipeline]
