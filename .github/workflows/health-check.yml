@@ -1,5 +1,5 @@
 name: Periodic health check
-run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure && 'Health check - simulated HTTP 503' || 'Health check - Fly.io' }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure && 'Health check - simulated HTTP 503' || 'Health check - Netlify' }}
 
 on:
   schedule:
@@ -8,7 +8,7 @@ on:
     inputs:
       simulate_failure:
         description: 'Simulate HTTP 503 (this run should fail)'
-        type: boolean 
+        type: boolean
         default: false
 
 permissions:
@@ -17,24 +17,20 @@ permissions:
 jobs:
   health_check:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 3                       # Stop a stuck job
     steps:
-      - name: Check out the Fly.io configuration
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
       - name: Check GET /health
         shell: python3 {0}
         env:
+          SITE_URL: https://guljahang-pokedex.netlify.app
           SIMULATE_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure }}
         run: |
           import os
-          import tomllib
+          import re
           from http.client import HTTPConnection, HTTPSConnection, HTTPException
 
           if os.environ["SIMULATE_FAILURE"].lower() == "true":
-              # Only a manual run can use this temporary server. Fly.io stays untouched.
+              # Only a manual run can use this temporary server. Netlify stays untouched.
               from http.server import BaseHTTPRequestHandler, HTTPServer
               from threading import Thread
 
@@ -49,11 +45,12 @@ jobs:
               connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
               print("Simulation: expecting this check to fail with HTTP 503.")
           else:
-              # Use the same Fly.io app as the deployment workflow.
-              with open("fly.toml", "rb") as config:
-                  app = tomllib.load(config)["app"]
-              connection = HTTPSConnection(f"{app}.fly.dev", timeout=45)
-              print(f"Checking https://{app}.fly.dev/health")
+              # Only the stable production URL belongs here, never a draft link.
+              base = os.environ["SITE_URL"].rstrip("/")
+              if not re.fullmatch(r"https://[a-z0-9-]+\.netlify\.app", base):
+                  raise SystemExit("::error::Check SITE_URL in this workflow.")
+              connection = HTTPSConnection(base.removeprefix("https://"), timeout=45)
+              print(f"Checking {base}/health")
 
           # Both modes make a real GET request and apply the same checks.
           try:
