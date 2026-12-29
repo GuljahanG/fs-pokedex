@@ -30,9 +30,9 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Simulate build failure
-        if: github.event_name == 'pull_request'
-        run: exit 1
+      # - name: Simulate build failure
+      #   if: github.event_name == 'pull_request'
+      #   run: exit 1
 
       - name: Build application
         run: npm run build
