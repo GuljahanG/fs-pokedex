@@ -89,7 +89,6 @@ jobs:
 
             core.setOutput('branch', field(pr?.head.ref || process.env.GITHUB_REF_NAME))
             core.setOutput('message', field(commit?.message))
-            core.setOutput('author', field(commit?.author?.name || commit?.author?.username))
 
       - name: Notify Discord on failure
         if: failure()  # Also report errors before deployment
@@ -109,7 +108,7 @@ jobs:
             **Branch:** ${{ steps.details.outputs.branch || github.head_ref || github.ref_name }}
             **Commit:** ${{ github.event.pull_request.head.sha || github.sha }}
             **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
-            **Author:** ${{ steps.details.outputs.author || 'Unavailable' }}
+            **Author:** ${{ github.actor }}
             **Workflow:** ${{ github.workflow }}
             **Job:** ${{ github.job }}
 
@@ -133,7 +132,7 @@ jobs:
           description: |
             **Commit:** ${{ github.sha }}
             **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
-            **Author:** ${{ steps.details.outputs.author || 'Unavailable' }}
+            **Author:** ${{ github.actor }}
           
   tag_release:
     needs: [simple_deployment_pipeline]
