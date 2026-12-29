@@ -10,7 +10,7 @@ on:
     types: [opened, synchronize]
 
 jobs:
-  simple_deployment_pipeline:
+  build_and_test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -43,31 +43,59 @@ jobs:
       - name: Run Playwright tests
         run: npm run test:e2e
 
+      - name: Save the build for deployment
+        if: &release_allowed >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          !contains(join(github.event.commits.*.message, ' '), '#skip')
+        uses: actions/upload-artifact@v7
+        with:
+          name: pokedex-build
+          path: |
+            dist/
+            app.js
+            package.json
+            package-lock.json
+          if-no-files-found: error
+          retention-days: 3
+  
+  deploy:
+    needs: build_and_test
+    if: *release_allowed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the deployment configuration
+        uses: actions/checkout@v6
+
+      - name: Restore the build
+        uses: actions/download-artifact@v8
+        with:
+          name: pokedex-build
+          path: .
+
       - name: Set up Fly CLI
         uses: superfly/flyctl-actions/setup-flyctl@1.5
 
       - name: Deploy to Fly.io
-        id: deploy
-        if: >-
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
-          !contains(join(github.event.commits.*.message, ' '), '#skip')
         run: flyctl deploy --remote-only --ha=false
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-
-      # Notifications
-      - name: Prepare Discord details
+  
+  notify_failure:
+    needs: [build_and_test, deploy]
+    if: failure() && !cancelled()
+    runs-on: ubuntu-latest
+    steps:
+      - &discord_details
+        name: Prepare Discord details
         id: details
-        if: failure() || steps.deploy.outcome == 'success'
-        continue-on-error: true                  # Keep notifications independent of the build result
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
             const pr = context.payload.pull_request
             let commit = context.payload.head_commit
 
-            // A PR run checks a temporary merge. Look up the contributor's actual commit.
             if (pr) {
               try {
                 const { data } = await github.rest.repos.getCommit({
@@ -80,7 +108,6 @@ jobs:
               }
             }
 
-            // Keep each field on one line and escape Discord formatting in user input.
             function field(value) {
               const line = String(value || '').split(/[\r\n]/, 1)[0].trim() || 'Unavailable'
               const short = line.length > 350 ? line.slice(0, 347) + '...' : line
@@ -91,9 +118,8 @@ jobs:
             core.setOutput('message', field(commit?.message))
 
       - name: Notify Discord on failure
-        if: failure()  # Also report errors before deployment
-        continue-on-error: true 
-        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443 # v1.17.1
+        continue-on-error: true
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK }}
           nofail: false
@@ -110,15 +136,20 @@ jobs:
             **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
             **Author:** ${{ github.actor }}
             **Workflow:** ${{ github.workflow }}
-            **Job:** ${{ github.job }}
+            **Job:** ${{ needs.build_and_test.result == 'failure' && 'build_and_test' || 'deploy' }}
 
             [View Commit](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.pull_request.head.sha || github.sha }})
             [View Workflow Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
+  notify_success:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - *discord_details
+
       - name: Notify Discord after deployment
-        if: success() && steps.deploy.outcome == 'success' # Skip successful PRs and skipped deployments
         continue-on-error: true
-        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443 # v1.17.1
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK }}
           nofail: false
@@ -133,23 +164,16 @@ jobs:
             **Commit:** ${{ github.sha }}
             **Message:** ${{ steps.details.outputs.message || 'Unavailable' }}
             **Author:** ${{ github.actor }}
-          
-  tag_release:
-    needs: [simple_deployment_pipeline]
-    if: >-
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      !contains(join(github.event.commits.*.message, ' '), '#skip')
-    runs-on: ubuntu-latest
 
+  tag_release:
+    needs: [deploy]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
       - name: Bump version and push tag
         uses: anothrNick/github-tag-action@1.75.0
         env:
