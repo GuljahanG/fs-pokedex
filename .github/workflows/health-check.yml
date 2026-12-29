@@ -1,0 +1,73 @@
+name: Periodic health check
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure && 'Health check - simulated HTTP 503' || 'Health check - Fly.io' }}
+
+on:
+  schedule:
+    - cron: '17 4 * * *'                     # Every day at 04:17 UTC (09:17 in Tashkent)
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Simulate HTTP 503 (this run should fail)'
+        type: boolean 
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  health_check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out the Fly.io configuration
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check GET /health
+        shell: python3 {0}
+        env:
+          SIMULATE_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure }}
+        run: |
+          import os
+          import tomllib
+          from http.client import HTTPConnection, HTTPSConnection, HTTPException
+
+          if os.environ["SIMULATE_FAILURE"].lower() == "true":
+              # Only a manual run can use this temporary server. Fly.io stays untouched.
+              from http.server import BaseHTTPRequestHandler, HTTPServer
+              from threading import Thread
+
+              class UnhealthyApp(BaseHTTPRequestHandler):
+                  def do_GET(self):
+                      self.send_response(503)
+                      self.end_headers()
+                      self.wfile.write(b"unhealthy")
+
+              server = HTTPServer(("127.0.0.1", 0), UnhealthyApp)
+              Thread(target=server.handle_request, daemon=True).start()
+              connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+              print("Simulation: expecting this check to fail with HTTP 503.")
+          else:
+              # Use the same Fly.io app as the deployment workflow.
+              with open("fly.toml", "rb") as config:
+                  app = tomllib.load(config)["app"]
+              connection = HTTPSConnection(f"{app}.fly.dev", timeout=45)
+              print(f"Checking https://{app}.fly.dev/health")
+
+          # Both modes make a real GET request and apply the same checks.
+          try:
+              connection.request("GET", "/health")
+              response = connection.getresponse()
+              body = response.read(1025)
+          except (OSError, HTTPException) as error:
+              raise SystemExit(f"::error::GET /health failed: {error}")
+          finally:
+              connection.close()
+
+          if response.status != 200:
+              raise SystemExit(f"::error::Expected HTTP 200, got HTTP {response.status}")
+          if len(body) > 1024 or body.strip() != b"ok":
+              raise SystemExit("::error::HTTP 200 received, but the response was not 'ok'.")
+
+          print("Health check passed: HTTP 200, body 'ok'.")
