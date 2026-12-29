@@ -43,6 +43,7 @@ jobs:
         uses: superfly/flyctl-actions/setup-flyctl@1.5
 
       - name: Deploy to Fly.io
+        id: deploy
         if: >-
           github.event_name == 'push' &&
           github.ref == 'refs/heads/main' &&
@@ -50,6 +51,40 @@ jobs:
         run: flyctl deploy --remote-only --ha=false
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      # Notifications
+      - name: Notify Discord on failure
+        if: failure()                            # Also run if a step fails before deployment
+        continue-on-error: true                  # Keep the original CI result if delivery fails
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          nofail: false                          # Show delivery errors in the logs
+          nodetail: true
+          status: failure
+          title: "${{ steps.deploy.outcome == 'failure' && '❌ Deployment failed' || '❌ Build failed' }}"
+          color: '0xD73A49'
+          description: |
+            **Repository** ${{ github.repository }}
+            **Branch** `${{ github.head_ref || github.ref_name }}`
+            **Commit** [`${{ github.event.pull_request.head.sha || github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.pull_request.head.sha || github.sha }})
+            **Job** `${{ github.job }}`
+            [View workflow run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+      - name: Notify Discord after deployment
+        if: success() && steps.deploy.outcome == 'success'  # Notify only after a successful deployment
+        continue-on-error: true                  # Allow tagging even if Discord delivery fails
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          nofail: false
+          nodetail: true
+          status: success
+          title: "✅ Deployment successful"
+          color: '0x238636'
+          description: |
+            **${{ github.repository }}** was deployed to Fly.io.
+            [View workflow run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
           
   tag_release:
     needs: [simple_deployment_pipeline]
