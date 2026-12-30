@@ -14,4 +14,4 @@ Start by running `npm install` inside the project folder
 
 ## Live Application
 
-[Open Pokedex](https://fs-pokedex-k7m4x9.fly.dev)
+[Open Pokédex](https://guljahang-pokedex.netlify.app/)
