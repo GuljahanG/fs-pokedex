@@ -15,3 +15,7 @@ Start by running `npm install` inside the project folder
 ## Live Application
 
 [Open Pokédex](https://guljahang-pokedex.netlify.app/)
+
+## Exercise 21 — My own CI/CD pipeline
+
+[Safe Reservation — FastAPI and PostgreSQL](https://github.com/GuljahanG/safe-reservation-postgresql)
